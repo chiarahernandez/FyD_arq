@@ -14,7 +14,7 @@ app.use(express.json());
 async function iniciar() {
   const pool = crearPool();
   await pool.query("SELECT 1");
-  console.log("Conexión a MySQL en Aiven verificada");
+  console.log("Conexión a MySQL (TiDB Cloud) verificada");
 
   const repo = crearArticuloRepository(pool);
   const service = crearArticulosService(repo);
