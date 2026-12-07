@@ -1,10 +1,10 @@
-x-aiven-env: &aiven-env
+x-db-env: &db-env
   DB_HOST: "${DB_HOST:?Falta DB_HOST en .env}"
   DB_PORT: "${DB_PORT:?Falta DB_PORT en .env}"
   DB_USER: "${DB_USER:?Falta DB_USER en .env}"
   DB_PASS: "${DB_PASS:?Falta DB_PASS en .env}"
   DB_NAME: uchfyd
-  DB_CA_PATH: /run/certs/aiven-mysql-ca.pem
+  DB_CA_PATH: /run/certs/tidb-ca.pem   # CA de TiDB Cloud (ISRG Root X1)
 
 services:
   mongo:
@@ -15,6 +15,10 @@ services:
     image: hashicorp/consul:1.19
     ports: ["8500:8500"]
     command: "agent -server -ui -bootstrap-expect=1 -client=0.0.0.0"
+    # Sin estado persistente: si el contenedor queda apagado más de 7 días, Consul se
+    # niega a arrancar con sus datos viejos ("server_rejoin_age_max"). Los servicios se
+    # registran solos al iniciar, así que no se pierde nada.
+    tmpfs: /consul/data
 
   rabbitmq:
     image: rabbitmq:3-management
@@ -38,7 +42,7 @@ services:
   catalogo:
     build: ./catalogo
     environment:
-      <<: *aiven-env
+      <<: *db-env
       RABBITMQ_URL: amqp://rabbitmq
       CONSUL_HOST: consul
     volumes:
@@ -51,7 +55,7 @@ services:
   stock:
     build: ./stock
     environment:
-      <<: *aiven-env
+      <<: *db-env
       RABBITMQ_URL: amqp://rabbitmq
       CONSUL_HOST: consul
     volumes:
@@ -71,7 +75,7 @@ services:
   pedidos:
     build: ./pedidos
     environment:
-      <<: *aiven-env
+      <<: *db-env
       RABBITMQ_URL: amqp://rabbitmq
       CONSUL_HOST: consul
     volumes:
@@ -88,7 +92,7 @@ services:
   blockchain:
     build: ./blockchain
     environment:
-      <<: *aiven-env
+      <<: *db-env
       RABBITMQ_URL: amqp://rabbitmq
       CONSUL_HOST: consul
       RPC_URL: "${RPC_URL:-}"
