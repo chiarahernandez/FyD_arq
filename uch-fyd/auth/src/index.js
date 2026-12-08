@@ -25,7 +25,9 @@ async function iniciar() {
   app.get("/health", (_, res) => res.sendStatus(200));
   app.use(errorHandler);
 
-  const PORT = 3001;
+  // En Render (Web Service gratis) el puerto real lo asigna la plataforma vía PORT.
+  // En local (docker-compose) no hay PORT seteada y se usa el 3001 de siempre.
+  const PORT = process.env.PORT || 3001;
   app.listen(PORT, () => {
     console.log(`auth escuchando en ${PORT}`);
     registrarServicio({ nombre: "auth", puerto: PORT });

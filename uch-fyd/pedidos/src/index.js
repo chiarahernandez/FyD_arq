@@ -21,8 +21,18 @@ app.use(express.json());
 
 let consul;
 
-// Descubrir microservicios mediante Consul
+// Descubre la URL de otro microservicio.
+// - Local (docker-compose): no hay <NOMBRE>_URL seteada -> se resuelve vía Consul, como siempre.
+// - Producción (Render): cada <NOMBRE>_URL viene seteada en render.yaml con la URL
+//   pública del servicio (un Web Service free no puede recibir tráfico de red
+//   privada, así que no hay forma interna que evite pasar por su URL pública).
+//   Consul ni se consulta en ese caso.
 async function resolverInstancia(nombreServicio) {
+  const urlFija = process.env[`${nombreServicio.toUpperCase()}_URL`];
+  if (urlFija) {
+    return urlFija.startsWith("http") ? urlFija.replace(/\/$/, "") : `http://${urlFija}`;
+  }
+
   const servicios = await consul.health.service({
     service: nombreServicio,
     passing: true
@@ -89,13 +99,16 @@ async function iniciar() {
     app.use(errorHandler);
 
     // 8. Iniciar servidor y registrar en Consul
-    app.listen(3004, () => {
+    // En Render (Web Service gratis) el puerto real lo asigna la plataforma vía PORT.
+    // En local (docker-compose) no hay PORT seteada y se usa el 3004 de siempre.
+    const PORT = process.env.PORT || 3004;
+    app.listen(PORT, () => {
       consul = registrarServicio({
         nombre: "pedidos",
-        puerto: 3004
+        puerto: PORT
       });
 
-      console.log("Pedidos escuchando en 3004");
+      console.log(`Pedidos escuchando en ${PORT}`);
     });
 
   } catch (error) {

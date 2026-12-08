@@ -1,0 +1,346 @@
+# Render Blueprint — despliegue de UCH-FyD (TP3 SOA) en el plan Free.
+#
+# Decisiones de arquitectura (confirmadas con el usuario, no inventadas):
+#
+# 1. Service discovery: en local (docker-compose) todo sigue resolviéndose vía Consul,
+#    sin ningún cambio. En Render NO hay Consul: cada servicio que antes llamaba a
+#    resolverInstancia("x") ahora encuentra la URL de "x" en la env var <X>_URL (ver
+#    abajo). El código ya tiene el fallback: si <X>_URL no está seteada, sigue
+#    consultando a Consul como siempre (así funciona en ambos entornos sin if/else
+#    por entorno). Por eso NO hay un servicio "consul" ni "mongo" (vestigial, no se
+#    usa) en este Blueprint.
+#
+# 2. Todos los servicios son Web Services del plan Free (gratis). Esto implica dos
+#    cosas importantes que valen la pena dejar documentadas acá:
+#      a) Un Web Service gratis NO puede recibir tráfico de la red privada de Render,
+#         así que la comunicación entre microservicios tiene que ir por sus URLs
+#         públicas (https://*.onrender.com), nunca por host:puerto interno.
+#      b) Render asigna el hostname público a partir del campo "name" de cada
+#         servicio. Para que las URLs de abajo (value: https://uchfyd-xxx.onrender.com)
+#         sean correctas DESDE EL PRIMER DEPLOY, los nombres elegidos (uchfyd-auth,
+#         uchfyd-catalogo, etc.) tienen que seguir libres en Render. Es un prefijo
+#         bastante específico así que es muy poco probable que choque, pero si al
+#         crear el Blueprint ves que a algún servicio Render le agregó un sufijo
+#         random al nombre, vas a tener que corregir a mano esa URL en los servicios
+#         que la referencian (Dashboard → servicio → Environment).
+#
+# 3. RabbitMQ: un Web Service gratis no habla AMQP a través de su URL pública (solo
+#    HTTP/HTTPS), así que no se puede auto-hostear acá. Se usa un RabbitMQ externo
+#    gratuito (p. ej. CloudAMQP, plan "Little Lemur") y su URL amqps:// se pega en
+#    RABBITMQ_URL de cada servicio que lo necesita (catalogo, stock, pedidos,
+#    blockchain) cuando el Blueprint la pida.
+#
+# 4. Certificado CA de Aiven (MySQL): no es secreto (es un cert público), pero en
+#    Render un servicio Docker no puede leer archivos fuera de su rootDir (no hay
+#    volumen ./certs como en docker-compose). Por eso se pasa como texto plano en
+#    DB_CA_PEM (el contenido de uch-fyd/certs/aiven-mysql-ca.pem), y los 4 db.js ya
+#    lo leen de ahí si está presente, antes de intentar el archivo local.
+#
+# 5. JWT_SECRET: lo valida el gateway y lo emite auth. Tiene que ser EL MISMO VALOR
+#    en ambos servicios — cuando el Blueprint te lo pida en los dos, escribí el mismo
+#    secreto (cualquier string largo y random) en los dos.
+#
+# Pendiente después del primer deploy (no lo puede hacer este Blueprint solo):
+#   - Desplegar el frontend (repo FyD_arq_front) como Static Site aparte y pegar su
+#     URL pública en ALLOWED_ORIGINS del gateway.
+#   - Si blockchain no tiene RPC_URL/PRIVATE_KEY/CONTRACT_ADDRESS, el registro en
+#     Sepolia queda inactivo pero el resto del sistema funciona igual (son opcionales).
+
+services:
+  # --- Auth ---------------------------------------------------------------
+  - type: web
+    name: uchfyd-auth
+    runtime: docker
+    plan: free
+    rootDir: uch-fyd/auth
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - uch-fyd/auth/**
+    envVars:
+      - key: MONGO_URL
+        sync: false # connection string de MongoDB Atlas
+      - key: JWT_SECRET
+        sync: false # MISMO valor que en uchfyd-gateway
+
+  # --- Catálogo -------------------------------------------------------------
+  - type: web
+    name: uchfyd-catalogo
+    runtime: docker
+    plan: free
+    rootDir: uch-fyd/catalogo
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - uch-fyd/catalogo/**
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASS
+        sync: false
+      - key: DB_NAME
+        value: uchfyd
+      - key: DB_CA_PEM
+        value: |
+          -----BEGIN CERTIFICATE-----
+          MIIERDCCAqygAwIBAgIUWiGzHpiCUWglni6jFOBUOj1KKqAwDQYJKoZIhvcNAQEM
+          BQAwOjE4MDYGA1UEAwwvODRkZWIyYjQtODgzMi00OWZkLWFhZDAtNTJlYjdiNDQ5
+          YzI1IFByb2plY3QgQ0EwHhcNMjYxMTAyMjM1MTQ1WhcNMzYxMDMwMjM1MTQ1WjA6
+          MTgwNgYDVQQDDC84NGRlYjJiNC04ODMyLTQ5ZmQtYWFkMC01MmViN2I0NDljMjUg
+          UHJvamVjdCBDQTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALSMLbwC
+          Lrpz9+fbmKYEWbtOdvL+tQ2FwDU9gngDGJZJOkroJBHs++WfvQhLnmBW3AUaGOVS
+          DqSz3MUHMd+OLw7yKVJAG5KC0IxuFogePra+cjn8eTTvqXjqvOCIwmBmT7C+axiO
+          nId0Ka74yNIf/OGBam3m+kE0bRFbWZ1nA5LMpQBGxQ0MviZfPbPys2BAwopr7QVy
+          Z42JsdB1V1vff9dV4Qasl1WU+4BqW8U0EUeRpNlUhGxyOazENyPjwxTIq8ypfwNm
+          7OspJ4fhkpysiCmCdsGNeSKtGT3f+3BGwm/YzfsCwU6Z4ldCjQRUnK94TcPgDLuZ
+          3HODxcHH67pm7LsFCeY3BNagds5cJEo9QWQ5aXplZ2vaSUvNHE7xG4rPqD7yXxx5
+          ACJarGEj2PN11+mDu7cs1P6RSm4FznWQYzTskz/3F3+00NssUXJSgX9ghArI4tiS
+          JRddTuLpQXtslLgQzSLsEHFnOQ6P4byyOnQCT8r0Uhe7w4ziBUTELxn2ewIDAQAB
+          o0IwQDAdBgNVHQ4EFgQU2WDMlwqOxN43BObqbGd4IRJadj4wEgYDVR0TAQH/BAgw
+          BgEB/wIBADALBgNVHQ8EBAMCAQYwDQYJKoZIhvcNAQEMBQADggGBAI9aa0hmOxyw
+          /2pilML82LURG1R///rJq0Rs1m2W1fPwCuoNOJdVhL24p/mH0uHk13nHtQBZBxl9
+          ieysmTzTtq/BT5GvZ76zpLlKodDhHqeircyBi1/M7Vk2LYBv/faWyORc1XNnqnfK
+          nLBCKm9eXHl9XDKCuqlaVCeTJevNDFlGcu8/nE9YUUFhz3S/Xnq1SFG8d+hrzwjL
+          05XoZFJFi/X1+5ocTeOS3EyqUNAATFV7M5H9/SIhWoSrH7Laa4V8XR2X8CRk1G4Y
+          CbFPRiiYZS8hhX1HddyATU5HPSqueLaXCIxwvM1HAwx1rq71/cljyrrB1kZhoeIF
+          clc6nyUc2MOt1AOqSJg1+e2+3M9rKlk6R8zMUB60F+H/QpGUzRGpu1nb5N3UrXMH
+          Hp/J9p5fqNso4pLR70ReK7qxMT7gp/JY7EYTWvzp3Uxw01F5IvZb9wIg0W+jYZJ6
+          lssDbAJ5B1R2DP3U/vjuVOOATg34FOQ8uSG9MlLTTvNJAeSbdemrPQ==
+          -----END CERTIFICATE-----
+      - key: RABBITMQ_URL
+        sync: false # URL amqps:// del RabbitMQ externo (CloudAMQP u otro)
+
+  # --- Stock ----------------------------------------------------------------
+  - type: web
+    name: uchfyd-stock
+    runtime: docker
+    plan: free
+    rootDir: uch-fyd/stock
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - uch-fyd/stock/**
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASS
+        sync: false
+      - key: DB_NAME
+        value: uchfyd
+      - key: DB_CA_PEM
+        value: |
+          -----BEGIN CERTIFICATE-----
+          MIIERDCCAqygAwIBAgIUWiGzHpiCUWglni6jFOBUOj1KKqAwDQYJKoZIhvcNAQEM
+          BQAwOjE4MDYGA1UEAwwvODRkZWIyYjQtODgzMi00OWZkLWFhZDAtNTJlYjdiNDQ5
+          YzI1IFByb2plY3QgQ0EwHhcNMjYxMTAyMjM1MTQ1WhcNMzYxMDMwMjM1MTQ1WjA6
+          MTgwNgYDVQQDDC84NGRlYjJiNC04ODMyLTQ5ZmQtYWFkMC01MmViN2I0NDljMjUg
+          UHJvamVjdCBDQTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALSMLbwC
+          Lrpz9+fbmKYEWbtOdvL+tQ2FwDU9gngDGJZJOkroJBHs++WfvQhLnmBW3AUaGOVS
+          DqSz3MUHMd+OLw7yKVJAG5KC0IxuFogePra+cjn8eTTvqXjqvOCIwmBmT7C+axiO
+          nId0Ka74yNIf/OGBam3m+kE0bRFbWZ1nA5LMpQBGxQ0MviZfPbPys2BAwopr7QVy
+          Z42JsdB1V1vff9dV4Qasl1WU+4BqW8U0EUeRpNlUhGxyOazENyPjwxTIq8ypfwNm
+          7OspJ4fhkpysiCmCdsGNeSKtGT3f+3BGwm/YzfsCwU6Z4ldCjQRUnK94TcPgDLuZ
+          3HODxcHH67pm7LsFCeY3BNagds5cJEo9QWQ5aXplZ2vaSUvNHE7xG4rPqD7yXxx5
+          ACJarGEj2PN11+mDu7cs1P6RSm4FznWQYzTskz/3F3+00NssUXJSgX9ghArI4tiS
+          JRddTuLpQXtslLgQzSLsEHFnOQ6P4byyOnQCT8r0Uhe7w4ziBUTELxn2ewIDAQAB
+          o0IwQDAdBgNVHQ4EFgQU2WDMlwqOxN43BObqbGd4IRJadj4wEgYDVR0TAQH/BAgw
+          BgEB/wIBADALBgNVHQ8EBAMCAQYwDQYJKoZIhvcNAQEMBQADggGBAI9aa0hmOxyw
+          /2pilML82LURG1R///rJq0Rs1m2W1fPwCuoNOJdVhL24p/mH0uHk13nHtQBZBxl9
+          ieysmTzTtq/BT5GvZ76zpLlKodDhHqeircyBi1/M7Vk2LYBv/faWyORc1XNnqnfK
+          nLBCKm9eXHl9XDKCuqlaVCeTJevNDFlGcu8/nE9YUUFhz3S/Xnq1SFG8d+hrzwjL
+          05XoZFJFi/X1+5ocTeOS3EyqUNAATFV7M5H9/SIhWoSrH7Laa4V8XR2X8CRk1G4Y
+          CbFPRiiYZS8hhX1HddyATU5HPSqueLaXCIxwvM1HAwx1rq71/cljyrrB1kZhoeIF
+          clc6nyUc2MOt1AOqSJg1+e2+3M9rKlk6R8zMUB60F+H/QpGUzRGpu1nb5N3UrXMH
+          Hp/J9p5fqNso4pLR70ReK7qxMT7gp/JY7EYTWvzp3Uxw01F5IvZb9wIg0W+jYZJ6
+          lssDbAJ5B1R2DP3U/vjuVOOATg34FOQ8uSG9MlLTTvNJAeSbdemrPQ==
+          -----END CERTIFICATE-----
+      - key: RABBITMQ_URL
+        sync: false
+
+  # --- Pool (Java/Spring Boot) ------------------------------------------------
+  - type: web
+    name: uchfyd-pool
+    runtime: docker
+    plan: free
+    rootDir: uch-fyd/pool
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - uch-fyd/pool/**
+
+  # --- Pedidos ----------------------------------------------------------------
+  - type: web
+    name: uchfyd-pedidos
+    runtime: docker
+    plan: free
+    rootDir: uch-fyd/pedidos
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - uch-fyd/pedidos/**
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASS
+        sync: false
+      - key: DB_NAME
+        value: uchfyd
+      - key: DB_CA_PEM
+        value: |
+          -----BEGIN CERTIFICATE-----
+          MIIERDCCAqygAwIBAgIUWiGzHpiCUWglni6jFOBUOj1KKqAwDQYJKoZIhvcNAQEM
+          BQAwOjE4MDYGA1UEAwwvODRkZWIyYjQtODgzMi00OWZkLWFhZDAtNTJlYjdiNDQ5
+          YzI1IFByb2plY3QgQ0EwHhcNMjYxMTAyMjM1MTQ1WhcNMzYxMDMwMjM1MTQ1WjA6
+          MTgwNgYDVQQDDC84NGRlYjJiNC04ODMyLTQ5ZmQtYWFkMC01MmViN2I0NDljMjUg
+          UHJvamVjdCBDQTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALSMLbwC
+          Lrpz9+fbmKYEWbtOdvL+tQ2FwDU9gngDGJZJOkroJBHs++WfvQhLnmBW3AUaGOVS
+          DqSz3MUHMd+OLw7yKVJAG5KC0IxuFogePra+cjn8eTTvqXjqvOCIwmBmT7C+axiO
+          nId0Ka74yNIf/OGBam3m+kE0bRFbWZ1nA5LMpQBGxQ0MviZfPbPys2BAwopr7QVy
+          Z42JsdB1V1vff9dV4Qasl1WU+4BqW8U0EUeRpNlUhGxyOazENyPjwxTIq8ypfwNm
+          7OspJ4fhkpysiCmCdsGNeSKtGT3f+3BGwm/YzfsCwU6Z4ldCjQRUnK94TcPgDLuZ
+          3HODxcHH67pm7LsFCeY3BNagds5cJEo9QWQ5aXplZ2vaSUvNHE7xG4rPqD7yXxx5
+          ACJarGEj2PN11+mDu7cs1P6RSm4FznWQYzTskz/3F3+00NssUXJSgX9ghArI4tiS
+          JRddTuLpQXtslLgQzSLsEHFnOQ6P4byyOnQCT8r0Uhe7w4ziBUTELxn2ewIDAQAB
+          o0IwQDAdBgNVHQ4EFgQU2WDMlwqOxN43BObqbGd4IRJadj4wEgYDVR0TAQH/BAgw
+          BgEB/wIBADALBgNVHQ8EBAMCAQYwDQYJKoZIhvcNAQEMBQADggGBAI9aa0hmOxyw
+          /2pilML82LURG1R///rJq0Rs1m2W1fPwCuoNOJdVhL24p/mH0uHk13nHtQBZBxl9
+          ieysmTzTtq/BT5GvZ76zpLlKodDhHqeircyBi1/M7Vk2LYBv/faWyORc1XNnqnfK
+          nLBCKm9eXHl9XDKCuqlaVCeTJevNDFlGcu8/nE9YUUFhz3S/Xnq1SFG8d+hrzwjL
+          05XoZFJFi/X1+5ocTeOS3EyqUNAATFV7M5H9/SIhWoSrH7Laa4V8XR2X8CRk1G4Y
+          CbFPRiiYZS8hhX1HddyATU5HPSqueLaXCIxwvM1HAwx1rq71/cljyrrB1kZhoeIF
+          clc6nyUc2MOt1AOqSJg1+e2+3M9rKlk6R8zMUB60F+H/QpGUzRGpu1nb5N3UrXMH
+          Hp/J9p5fqNso4pLR70ReK7qxMT7gp/JY7EYTWvzp3Uxw01F5IvZb9wIg0W+jYZJ6
+          lssDbAJ5B1R2DP3U/vjuVOOATg34FOQ8uSG9MlLTTvNJAeSbdemrPQ==
+          -----END CERTIFICATE-----
+      - key: RABBITMQ_URL
+        sync: false
+      # Service discovery en Render (sin Consul): URLs públicas fijas. Si Render
+      # le agregó un sufijo random a alguno de estos nombres, actualizá el value
+      # a mano con la URL real que te muestre el Dashboard.
+      - key: POOL_URL
+        value: https://uchfyd-pool.onrender.com
+      - key: CATALOGO_URL
+        value: https://uchfyd-catalogo.onrender.com
+      - key: STOCK_URL
+        value: https://uchfyd-stock.onrender.com
+
+  # --- Blockchain -----------------------------------------------------------
+  - type: web
+    name: uchfyd-blockchain
+    runtime: docker
+    plan: free
+    rootDir: uch-fyd/blockchain
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - uch-fyd/blockchain/**
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASS
+        sync: false
+      - key: DB_NAME
+        value: uchfyd
+      - key: DB_CA_PEM
+        value: |
+          -----BEGIN CERTIFICATE-----
+          MIIERDCCAqygAwIBAgIUWiGzHpiCUWglni6jFOBUOj1KKqAwDQYJKoZIhvcNAQEM
+          BQAwOjE4MDYGA1UEAwwvODRkZWIyYjQtODgzMi00OWZkLWFhZDAtNTJlYjdiNDQ5
+          YzI1IFByb2plY3QgQ0EwHhcNMjYxMTAyMjM1MTQ1WhcNMzYxMDMwMjM1MTQ1WjA6
+          MTgwNgYDVQQDDC84NGRlYjJiNC04ODMyLTQ5ZmQtYWFkMC01MmViN2I0NDljMjUg
+          UHJvamVjdCBDQTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALSMLbwC
+          Lrpz9+fbmKYEWbtOdvL+tQ2FwDU9gngDGJZJOkroJBHs++WfvQhLnmBW3AUaGOVS
+          DqSz3MUHMd+OLw7yKVJAG5KC0IxuFogePra+cjn8eTTvqXjqvOCIwmBmT7C+axiO
+          nId0Ka74yNIf/OGBam3m+kE0bRFbWZ1nA5LMpQBGxQ0MviZfPbPys2BAwopr7QVy
+          Z42JsdB1V1vff9dV4Qasl1WU+4BqW8U0EUeRpNlUhGxyOazENyPjwxTIq8ypfwNm
+          7OspJ4fhkpysiCmCdsGNeSKtGT3f+3BGwm/YzfsCwU6Z4ldCjQRUnK94TcPgDLuZ
+          3HODxcHH67pm7LsFCeY3BNagds5cJEo9QWQ5aXplZ2vaSUvNHE7xG4rPqD7yXxx5
+          ACJarGEj2PN11+mDu7cs1P6RSm4FznWQYzTskz/3F3+00NssUXJSgX9ghArI4tiS
+          JRddTuLpQXtslLgQzSLsEHFnOQ6P4byyOnQCT8r0Uhe7w4ziBUTELxn2ewIDAQAB
+          o0IwQDAdBgNVHQ4EFgQU2WDMlwqOxN43BObqbGd4IRJadj4wEgYDVR0TAQH/BAgw
+          BgEB/wIBADALBgNVHQ8EBAMCAQYwDQYJKoZIhvcNAQEMBQADggGBAI9aa0hmOxyw
+          /2pilML82LURG1R///rJq0Rs1m2W1fPwCuoNOJdVhL24p/mH0uHk13nHtQBZBxl9
+          ieysmTzTtq/BT5GvZ76zpLlKodDhHqeircyBi1/M7Vk2LYBv/faWyORc1XNnqnfK
+          nLBCKm9eXHl9XDKCuqlaVCeTJevNDFlGcu8/nE9YUUFhz3S/Xnq1SFG8d+hrzwjL
+          05XoZFJFi/X1+5ocTeOS3EyqUNAATFV7M5H9/SIhWoSrH7Laa4V8XR2X8CRk1G4Y
+          CbFPRiiYZS8hhX1HddyATU5HPSqueLaXCIxwvM1HAwx1rq71/cljyrrB1kZhoeIF
+          clc6nyUc2MOt1AOqSJg1+e2+3M9rKlk6R8zMUB60F+H/QpGUzRGpu1nb5N3UrXMH
+          Hp/J9p5fqNso4pLR70ReK7qxMT7gp/JY7EYTWvzp3Uxw01F5IvZb9wIg0W+jYZJ6
+          lssDbAJ5B1R2DP3U/vjuVOOATg34FOQ8uSG9MlLTTvNJAeSbdemrPQ==
+          -----END CERTIFICATE-----
+      - key: RABBITMQ_URL
+        sync: false
+      - key: RPC_URL
+        sync: false # opcional: dejar vacío si no hay registro en Sepolia todavía
+      - key: PRIVATE_KEY
+        sync: false # opcional
+      - key: CONTRACT_ADDRESS
+        sync: false # opcional
+      - key: ETHERSCAN_BASE_URL
+        value: https://sepolia.etherscan.io
+      - key: PEDIDOS_URL
+        value: https://uchfyd-pedidos.onrender.com
+
+  # --- Gateway (entrada pública) ----------------------------------------------
+  - type: web
+    name: uchfyd-gateway
+    runtime: docker
+    plan: free
+    rootDir: uch-fyd/gateway
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Gateway no tiene su propia ruta /health (a diferencia de los demás servicios),
+    # así que se deja el health check default de Render (TCP) en vez de uno HTTP.
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - uch-fyd/gateway/**
+    envVars:
+      - key: JWT_SECRET
+        sync: false # MISMO valor que en uchfyd-auth
+      - key: ALLOWED_ORIGINS
+        sync: false # URL pública del Static Site del front (ej. https://uchfyd-front.onrender.com)
+      - key: AUTH_URL
+        value: https://uchfyd-auth.onrender.com
+      - key: CATALOGO_URL
+        value: https://uchfyd-catalogo.onrender.com
+      - key: STOCK_URL
+        value: https://uchfyd-stock.onrender.com
+      - key: PEDIDOS_URL
+        value: https://uchfyd-pedidos.onrender.com
+      - key: BLOCKCHAIN_URL
+        value: https://uchfyd-blockchain.onrender.com

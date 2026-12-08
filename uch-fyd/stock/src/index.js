@@ -26,9 +26,12 @@ async function iniciar() {
   app.get("/health", (_, res) => res.sendStatus(200));
   app.use(errorHandler);
 
-  app.listen(3003, () => {
-    console.log("Stock escuchando en el puerto 3003");
-    registrarServicio({ nombre: "stock", puerto: 3003 });
+  // En Render (Web Service gratis) el puerto real lo asigna la plataforma vía PORT.
+  // En local (docker-compose) no hay PORT seteada y se usa el 3003 de siempre.
+  const PORT = process.env.PORT || 3003;
+  app.listen(PORT, () => {
+    console.log(`Stock escuchando en el puerto ${PORT}`);
+    registrarServicio({ nombre: "stock", puerto: PORT });
   });
 }
 

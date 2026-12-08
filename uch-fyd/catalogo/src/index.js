@@ -26,9 +26,12 @@ async function iniciar() {
 
   await suscribirseAEventosDeStock(repo); // Fase 4
 
-  app.listen(3002, () => {
-    console.log("Catálogo escuchando en el puerto 3002");
-    registrarServicio({ nombre: "catalogo", puerto: 3002 });
+  // En Render (Web Service gratis) el puerto real lo asigna la plataforma vía PORT.
+  // En local (docker-compose) no hay PORT seteada y se usa el 3002 de siempre.
+  const PORT = process.env.PORT || 3002;
+  app.listen(PORT, () => {
+    console.log(`Catálogo escuchando en el puerto ${PORT}`);
+    registrarServicio({ nombre: "catalogo", puerto: PORT });
   });
 }
 

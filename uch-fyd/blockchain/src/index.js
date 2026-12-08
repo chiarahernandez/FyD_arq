@@ -12,14 +12,27 @@ const { crearBlockchainController } = require("./controllers/blockchain.controll
 const { crearBlockchainRoutes } = require("./routes/blockchain.routes");
 const errorHandler = require("./middlewares/errorHandler");
 
-const PUERTO = 3006;
+// En Render (Web Service gratis) el puerto real lo asigna la plataforma vía PORT.
+// En local (docker-compose) no hay PORT seteada y se usa el 3006 de siempre.
+const PUERTO = process.env.PORT || 3006;
 const app = express();
 app.use(express.json());
 app.get("/health", (_, res) => res.sendStatus(200));
 
 const consul = new Consul({ host: process.env.CONSUL_HOST });
 
+// Descubre la URL de otro microservicio.
+// - Local (docker-compose): no hay <NOMBRE>_URL seteada -> se resuelve vía Consul, como siempre.
+// - Producción (Render): cada <NOMBRE>_URL viene seteada en render.yaml con la URL
+//   pública del servicio (un Web Service free no puede recibir tráfico de red
+//   privada, así que no hay forma interna que evite pasar por su URL pública).
+//   Consul ni se consulta en ese caso.
 async function resolverInstancia(nombreServicio) {
+  const urlFija = process.env[`${nombreServicio.toUpperCase()}_URL`];
+  if (urlFija) {
+    return urlFija.startsWith("http") ? urlFija.replace(/\/$/, "") : `http://${urlFija}`;
+  }
+
   const servicios = await consul.health.service({ service: nombreServicio, passing: true });
   if (!servicios || servicios.length === 0) {
     throw new Error(`No hay instancias disponibles de ${nombreServicio}`);
