@@ -1,0 +1,13 @@
+services:
+  agente-ia:
+    build: ./agente-ia
+    environment:
+      GATEWAY_URL: http://gateway:3000
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Falta GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      GEMINI_FALLBACK_MODELS: ${GEMINI_FALLBACK_MODELS:-gemini-3.5-flash-lite,gemini-3.5-flash}
+      FRONTEND_ORIGINS: http://localhost:5173,http://localhost:8080
+    depends_on:
+      - gateway
+    ports:
+      - "127.0.0.1:3010:3010"
