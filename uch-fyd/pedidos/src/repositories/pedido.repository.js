@@ -39,6 +39,14 @@ function crearPedidoRepository(pool) {
         "SELECT * FROM pedidos ORDER BY id DESC"
       );
       return rows;
+    },
+
+    async listarPorUsuario(usuarioId) {
+      const [rows] = await pool.query(
+        "SELECT * FROM pedidos WHERE usuario_id = ? ORDER BY id DESC",
+        [usuarioId]
+      );
+      return rows;
     }
   };
 }

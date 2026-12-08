@@ -141,6 +141,28 @@ app.get("/pedidos", validarJWT, requireAdmin, async (req, res, next) => {
   }
 });
 
+// Historial real de pedidos del usuario logueado (no el listado completo de
+// arriba, que es solo admin). Ruta exacta ANTES del proxy genérico de
+// /pedidos para que gane precedencia (mismo motivo que el comentario de
+// arriba en GET /pedidos).
+app.get("/pedidos/mios", validarJWT, async (req, res, next) => {
+  try {
+    const target = await resolverInstancia("pedidos");
+    createProxyMiddleware({
+      target,
+      changeOrigin: true,
+      on: {
+        proxyReq: (proxyReq) => {
+          proxyReq.setHeader("X-Usuario-Id", req.usuario.sub);
+        },
+      },
+    })(req, res, next);
+  } catch (error) {
+    console.error("Error resolviendo pedidos (mios):", error.message);
+    res.status(503).json({ error: "servicio pedidos no disponible" });
+  }
+});
+
 app.use("/pedidos", validarJWT, async (req, res, next) => {
   try {
     const target = await resolverInstancia("pedidos");

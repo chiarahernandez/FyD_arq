@@ -109,6 +109,10 @@ function crearPedidosService({ repo, resolverInstancia, http, eventos = SIN_EVEN
     async listarPedidos() {
       const pedidos = await repo.listar();
       return { status: 200, body: pedidos };
+    },
+    async listarPedidosDeUsuario(usuarioId) {
+      const pedidos = await repo.listarPorUsuario(usuarioId);
+      return { status: 200, body: pedidos };
     }
   };
 }

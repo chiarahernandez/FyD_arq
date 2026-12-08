@@ -59,9 +59,24 @@ function crearPedidosController(service) {
       } catch (error) {
         next(error);
       }
+    },
+
+    // Historial real del usuario logueado (no confundir con el "listar" de
+    // arriba, que es el listado completo solo para admin). El Gateway valida
+    // el JWT y manda el id del usuario en el header X-Usuario-Id.
+    async listarPropios(req, res, next) {
+      try {
+        const usuarioId = req.headers["x-usuario-id"];
+        if (!usuarioId) {
+          return res.status(401).json({ error: "No autenticado" });
+        }
+        const resultado = await service.listarPedidosDeUsuario(usuarioId);
+        return res.status(resultado.status).json(resultado.body);
+      } catch (error) {
+        next(error);
+      }
     }
   };
 }
 
 module.exports = { crearPedidosController };
-
