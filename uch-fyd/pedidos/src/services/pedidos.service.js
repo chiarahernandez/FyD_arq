@@ -3,7 +3,26 @@ const SIN_EVENTOS = { publicarPedidoCreado: async () => {} };
 
 function crearPedidosService({ repo, resolverInstancia, http, eventos = SIN_EVENTOS }) {
   return {
-    async crearPedido({ usuarioId, nombreCliente, articuloId, cantidad }) {
+    async crearPedido({ usuarioId, nombreCliente, articuloId, cantidad, idempotencyKey = null }) {
+
+      // 0. Idempotencia: si este mismo intento de compra ya se procesó
+      // (doble click que se coló, timeout del cliente + reintento, retry de
+      // red), el frontend manda la misma idempotencyKey que la primera vez.
+      // Devolvemos el pedido ya creado tal cual, sin tocar stock ni
+      // blockchain de nuevo.
+      if (idempotencyKey) {
+        const existente = await repo.buscarPorIdempotencyKey(idempotencyKey);
+        if (existente) {
+          return {
+            status: 201,
+            body: {
+              pedidoId: existente.id,
+              precioUnitario: existente.precio_historico,
+              importeTotal: existente.importe_total
+            }
+          };
+        }
+      }
 
       // 1. Solicitar ejecución al Pool Java
       const urlPool = await resolverInstancia("pool");
@@ -65,10 +84,35 @@ function crearPedidosService({ repo, resolverInstancia, http, eventos = SIN_EVEN
           articuloId,
           cantidad,
           precioUnitario: precio,
-          importeTotal
+          importeTotal,
+          idempotencyKey
         });
 
       } catch (errInsert) {
+        // Carrera de idempotencia: dos requests con la misma clave llegaron
+        // casi al mismo tiempo (ninguna vio la fila de la otra en el chequeo
+        // del paso 0). La restricción UNIQUE de la columna deja pasar una
+        // sola INSERT; esta perdió la carrera. En vez de tratarlo como un
+        // error real, liberamos el stock que esta instancia reservó de más
+        // y devolvemos el pedido que sí ganó la inserción.
+        if (errInsert.code === "ER_DUP_ENTRY" && idempotencyKey) {
+          const ganador = await repo.buscarPorIdempotencyKey(idempotencyKey);
+          if (ganador) {
+            await http.post(
+              `${urlStock}/stock/${articuloId}/liberar`,
+              { cantidad }
+            );
+            return {
+              status: 201,
+              body: {
+                pedidoId: ganador.id,
+                precioUnitario: ganador.precio_historico,
+                importeTotal: ganador.importe_total
+              }
+            };
+          }
+        }
+
         // Compensación si falla el registro del pedido
         await http.post(
           `${urlStock}/stock/${articuloId}/liberar`,

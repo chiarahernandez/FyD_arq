@@ -18,7 +18,7 @@ const origenesPermitidos = (process.env.ALLOWED_ORIGINS || "http://localhost:517
 app.use(cors({
   origin: origenesPermitidos,
   methods: ["GET", "POST", "PATCH"],
-  allowedHeaders: ["Content-Type", "Authorization"],
+  allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key"],
 }));
 
 const consul = new Consul({ host: process.env.CONSUL_HOST });

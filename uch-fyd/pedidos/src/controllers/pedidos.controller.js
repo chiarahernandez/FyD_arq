@@ -7,6 +7,9 @@ function crearPedidosController(service) {
         // ya validado contra el JWT), el resto del body del cliente.
         const usuarioId = req.headers["x-usuario-id"];
         const nombreCliente = req.headers["x-usuario-nombre"] || "";
+        // Clave de idempotencia (opcional): la manda el frontend por header
+        // para que un reintento del mismo pedido no cree uno duplicado.
+        const idempotencyKey = req.headers["idempotency-key"] || null;
         const { articuloId, cantidad } = req.body;
 
         // 2. Validar los datos recibidos
@@ -27,7 +30,8 @@ function crearPedidosController(service) {
           usuarioId,
           nombreCliente,
           articuloId,
-          cantidad
+          cantidad,
+          idempotencyKey
         });
 
         // 4. Devolver la respuesta HTTP

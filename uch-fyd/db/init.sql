@@ -22,7 +22,13 @@ CREATE TABLE IF NOT EXISTS pedidos (
   precio_historico DECIMAL(10,2) NOT NULL,
   importe_total DECIMAL(10,2) NOT NULL DEFAULT 0,
   fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (articulo_id) REFERENCES articulos(id)
+  -- Clave de idempotencia (la genera el frontend por cada intento de compra):
+  -- si llega un POST /pedidos repetido con la misma clave (doble click que
+  -- se coló, timeout y reintento, reintento de red), esta restricción UNIQUE
+  -- impide crear un segundo pedido para el mismo intento.
+  idempotency_key VARCHAR(100) NULL,
+  FOREIGN KEY (articulo_id) REFERENCES articulos(id),
+  UNIQUE KEY uq_pedidos_idempotency_key (idempotency_key)
 ) AUTO_INCREMENT = 1000;
 
 -- (La tabla registros_blockchain la crea el servicio blockchain al arrancar.)
